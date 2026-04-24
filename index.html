@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zombie Regional</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+
+    <style>
+        :root {
+            --primary: #ff004c;
+            --player-color: #00ff88;
+            --bg-dark: #0f0f13;
+            --card-bg: #1a1a24;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background: var(--bg-dark);
+            font-family: sans-serif;
+            color: white;
+            overflow: hidden;
+        }
+
+        .screen {
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            height: 100vh; padding: 20px; box-sizing: border-box;
+        }
+
+        .title { font-size: 2rem; margin: 0; text-align: center; }
+        .title span { color: var(--primary); }
+
+        .form-group { width: 100%; max-width: 350px; display: flex; flex-direction: column; gap: 10px; margin-top: 20px; }
+        
+        input {
+            width: 100%; padding: 12px;
+            background: var(--card-bg); border: 1px solid #333;
+            border-radius: 8px; color: white; box-sizing: border-box;
+        }
+
+        .selection-group { width: 100%; max-width: 350px; margin: 20px 0; }
+        .custom-radio { display: block; margin-bottom: 10px; cursor: pointer; }
+        .radio-content {
+            background: var(--card-bg); padding: 15px;
+            border-radius: 8px; border: 2px solid #333;
+            display: flex; justify-content: space-between; align-items: center;
+        }
+
+        input[type="radio"]:checked + .radio-content { border-color: var(--primary); background: #251a20; }
+        input[disabled] + .radio-content { opacity: 0.5; cursor: not-allowed; border-color: red; }
+
+        #start-btn {
+            width: 100%; max-width: 350px; padding: 18px;
+            background: var(--primary); border: none;
+            border-radius: 8px; color: white; font-weight: bold;
+            cursor: pointer;
+        }
+
+        /* MAPA */
+        #map-screen { position: relative; width: 100%; height: 100vh; display: none; }
+        #map-area { width: 100%; height: 100%; background: #111; }
+        
+        .map-ui {
+            position: absolute; top: 0; width: 100%;
+            padding: 10px; display: flex; flex-direction: column; gap: 5px;
+            z-index: 1000; box-sizing: border-box;
+            background: rgba(0,0,0,0.8);
+        }
+
+        .stats-row { display: flex; justify-content: space-between; align-items: center; }
+        .badge { background: #000; padding: 4px 10px; border-radius: 10px; font-size: 0.7rem; border: 1px solid #444; }
+        .count-badge { font-weight: bold; padding: 2px 8px; border-radius: 5px; }
+    </style>
+</head>
+<body>
+
+    <div id="home-screen" class="screen">
+        <h1 class="title">ZOMBIE <span>REGIONAL</span></h1>
+        
+        <div class="form-group">
+            <input type="text" id="user-name" placeholder="Seu Nome">
+            <input type="number" id="user-age" placeholder="Sua Idade">
+            <input type="text" id="city-input" placeholder="Sua Cidade">
+        </div>
+
+        <div class="selection-group">
+            <label class="custom-radio">
+                <input type="radio" name="role" value="player" id="radio-humano" checked style="display:none">
+                <div class="radio-content">
+                    <span>HUMANO</span>
+                    <small id="vagas-texto" style="color:var(--player-color)">Vagas: 3</small>
+                </div>
+            </label>
+            <label class="custom-radio">
+                <input type="radio" name="role" value="zumbi" id="radio-zumbi" style="display:none">
+                <div class="radio-content">
+                    <span>ZUMBI</span>
+                    <small>Ilimitado</small>
+                </div>
+            </label>
+        </div>
+
+        <button id="start-btn" onclick="entrarNoJogo()">INICIAR BUSCA</button>
+    </div>
+
+    <div id="map-screen">
+        <div class="map-ui">
+            <div class="stats-row">
+                <span class="badge" id="display-info">--</span>
+                <button style="background:red; border:none; color:white; border-radius:4px; padding:2px 8px;" onclick="location.reload()">SAIR</button>
+            </div>
+            <div class="stats-row" style="margin-top:5px">
+                <span class="badge">Humanos: <span id="count-h" class="count-badge" style="background:var(--player-color); color:black">0</span></span>
+                <span class="badge">Zumbis: <span id="count-z" class="count-badge" style="background:var(--primary); color:white">0</span></span>
+            </div>
+        </div>
+        <div id="map-area"></div>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyCmKa73fkJYK-QeDFazZDFwFFzwoyH5Koo",
+            authDomain: "zombie-regional.firebaseapp.com",
+            databaseURL: "https://zombie-regional-default-rtdb.firebaseio.com",
+            projectId: "zombie-regional",
+            storageBucket: "zombie-regional.firebasestorage.app",
+            messagingSenderId: "158751505883",
+            appId: "1:158751505883:web:5b1d44f5f6b153d3063bfe"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const database = firebase.database();
+        var idUsuario = "user_" + Math.floor(Math.random() * 999999);
+        var mapa, marcador;
+
+        // FUNÇÃO PARA ATUALIZAR CONTADORES (Fica ouvindo o banco de dados)
+        database.ref('jogadores').on('value', (snapshot) => {
+            let h = 0; let z = 0;
+            snapshot.forEach((child) => {
+                if(child.val().classe === 'player') h++; else z++;
+            });
+
+            // Atualiza tela inicial
+            const vagas = 3 - h;
+            document.getElementById('vagas-texto').innerText = (vagas <= 0) ? "LOTADO" : "Vagas: " + vagas;
+            document.getElementById('radio-humano').disabled = (vagas <= 0);
+            
+            // Atualiza contadores no mapa
+            if(document.getElementById('count-h')) {
+                document.getElementById('count-h').innerText = h;
+                document.getElementById('count-z').innerText = z;
+            }
+        });
+
+        function entrarNoJogo() {
+            const nome = document.getElementById('user-name').value;
+            const idade = document.getElementById('user-age').value;
+            const cidade = document.getElementById('city-input').value;
+            const classe = document.querySelector('input[name="role"]:checked').value;
+
+            if (!nome || !idade || !cidade) return alert("Preencha tudo!");
+
+            document.getElementById('home-screen').style.display = 'none';
+            document.getElementById('map-screen').style.display = 'block';
+            document.getElementById('display-info').innerText = nome + " | " + cidade.toUpperCase();
+
+            if ("geolocation" in navigator) {
+                navigator.geolocation.watchPosition((pos) => {
+                    const lat = pos.coords.latitude;
+                    const lng = pos.coords.longitude;
+
+                    // Salva e já força a contagem
+                    database.ref('jogadores/' + idUsuario).set({
+                        nome, idade, lat, lng, classe, cidade, timestamp: Date.now()
+                    });
+
+                    if (!mapa) {
+                        mapa = L.map('map-area', { zoomControl: false }).setView([lat, lng], 17);
+                        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapa);
+                        const cor = (classe === 'player') ? '#00ff88' : '#ff004c';
+                        marcador = L.circleMarker([lat, lng], { radius: 12, fillColor: cor, color: "#fff", weight: 3, fillOpacity: 1 }).addTo(mapa);
+                        marcador.bindPopup(`<b>${nome}, ${idade}</b>`).openPopup();
+                    } else {
+                        marcador.setLatLng([lat, lng]);
+                    }
+                }, null, { enableHighAccuracy: true });
+            }
+        }
+
+        // Remove do banco ao sair
+        window.addEventListener('beforeunload', () => {
+            database.ref('jogadores/' + idUsuario).remove();
+        });
+    </script>
+</body>
+</html>
